@@ -1,0 +1,113 @@
+
+name: Deploy Designs to AWS EC2
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: designs-ec2-deployment
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    name: Build and Deploy
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build website
+        shell: bash
+        run: |
+          set -e
+
+          if [ -f package.json ]; then
+            if [ -f package-lock.json ]; then
+              npm ci
+            else
+              npm install
+            fi
+
+            npm run build --if-present
+          fi
+
+          mkdir -p deploy
+
+          if [ -d dist ]; then
+            cp -a dist/. deploy/
+          elif [ -d build ]; then
+            cp -a build/. deploy/
+          elif [ -d out ]; then
+            cp -a out/. deploy/
+          elif [ -f index.html ]; then
+            rsync -a \
+              --exclude='.git' \
+              --exclude='.github' \
+              --exclude='node_modules' \
+              --exclude='deploy' \
+              ./ deploy/
+          else
+            echo "ERROR: No supported static website output found."
+            echo "Expected dist/, build/, out/, or root index.html."
+            exit 1
+          fi
+
+          if [ ! -f deploy/index.html ]; then
+            echo "ERROR: deploy/index.html was not found."
+            exit 1
+          fi
+
+          echo "Website build completed."
+          find deploy -maxdepth 2 -type f | head -50
+
+      - name: Configure SSH
+        env:
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+
+      - name: Copy website to EC2
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          rsync -az --delete \
+            -e "ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes" \
+            deploy/ \
+            "$EC2_USER@$EC2_HOST:/tmp/htt-designs-deploy/"
+
+      - name: Publish website on EC2
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key \
+            -o StrictHostKeyChecking=yes \
+            "$EC2_USER@$EC2_HOST" \
+            'sudo mkdir -p /var/www/htt-designs &&
+             sudo rsync -a --delete /tmp/htt-designs-deploy/ /var/www/htt-designs/ &&
+             sudo chown -R www-data:www-data /var/www/htt-designs &&
+             sudo nginx -t &&
+             sudo systemctl reload nginx'
+
+      - name: Deployment complete
+        run: echo "Designs website deployed successfully!"
