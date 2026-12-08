@@ -7,14 +7,12 @@ pipeline {
                 echo 'Code fetched from GitHub successfully!'
             }
         }
-        stage('Build') {
-            steps {
-                sh 'echo "Running build step..."'
-            }
-        }
         stage('Deploy') {
             steps {
-                echo 'Deployment complete!'
+                sh '''
+                rm -rf /var/www/html/*
+                cp -r Downloads/htt/htt-test/* /var/www/html/
+                '''
             }
         }
     }
