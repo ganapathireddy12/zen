@@ -27,14 +27,16 @@ jobs:
 
       - name: Install dependencies
         run: npm install
+        working-directory: ./Downloads/htt/htt-test
 
-      - name: Build project
-        run: npm run build
+      - name: Run tests
+        run: npm test
+        working-directory: ./Downloads/htt/htt-test
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: ./dist
+          path: ./Downloads/htt/htt-test
 
   deploy:
     name: Deploy to GitHub Pages
